@@ -17,7 +17,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, {...opts, headers});
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && token) { signedOut("Your session ended. Sign in again."); }
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) { const err = new Error(data.error || res.statusText); err.data = data; throw err; }
   return data;
 }
 
@@ -47,16 +47,25 @@ async function start() {
   const me = await api("/api/me");
   $("who").textContent = `${me.user} (${me.role}) at ${me.tenant}`;
   $("uploader").hidden = me.role === "viewer";
+  $("admin").hidden = me.role !== "admin";
+  showMfa(me.mfa);
+  if (me.role === "admin") await loadUsers();
   $("login").hidden = true; $("app").hidden = false;
   await refresh();
 }
 
 $("login").onsubmit = guard(async () => {
-  const body = JSON.stringify({tenant: $("tenant").value.trim(), user: $("user").value.trim(), password: $("password").value});
+  const body = JSON.stringify({tenant: $("tenant").value.trim(), user: $("user").value.trim(), password: $("password").value, code: $("code").value});
   token = "";
-  const result = await api("/api/login", {method: "POST", body});
+  let result;
+  try {
+    result = await api("/api/login", {method: "POST", body});
+  } catch (e) {
+    if (e.data && e.data.mfa_required) { $("code").hidden = false; $("code").focus(); }
+    throw e;
+  }
   token = result.token; sessionStorage.setItem("token", token);
-  $("password").value = "";
+  $("password").value = ""; $("code").value = ""; $("code").hidden = true;
   await start();
 });
 
@@ -93,6 +102,50 @@ $("change").onclick = guard(async () => {
   await api("/api/password", {method: "POST", body: JSON.stringify({current: $("current").value, new: $("new").value})});
   $("current").value = ""; $("new").value = "";
   signedOut("Password changed. Sign in again.");
+});
+
+function showMfa(on) {
+  $("mfastate").textContent = on ? "Two-step sign-in is ON." : "Two-step sign-in is OFF. Turn it on to protect your account.";
+  $("mfaon").hidden = !on; $("mfaoff").hidden = on; $("mfasetup").hidden = true; $("mfastart").hidden = false;
+}
+$("mfastart").onclick = guard(async () => {
+  const r = await api("/api/mfa/setup", {method: "POST"});
+  $("mfakey").textContent = r.secret.match(/.{1,4}/g).join(" ");
+  $("mfasetup").hidden = false; $("mfastart").hidden = true;
+});
+$("mfaconfirm").onclick = guard(async () => {
+  await api("/api/mfa/enable", {method: "POST", body: JSON.stringify({code: $("mfacode").value})});
+  $("mfacode").value = ""; showMfa(true); say("Two-step sign-in is on. Wait for the next code the next time you sign in.");
+});
+$("mfadisable").onclick = guard(async () => {
+  await api("/api/mfa/disable", {method: "POST", body: JSON.stringify({password: $("mfapass").value, code: $("mfaoffcode").value})});
+  $("mfapass").value = ""; $("mfaoffcode").value = ""; showMfa(false);
+});
+
+async function loadUsers() {
+  const {users} = await api("/api/users");
+  $("users").replaceChildren(...users.map(u => {
+    const li = el("li", `${u.name}: ${u.role}${u.groups.length ? " [" + u.groups.join(", ") + "]" : ""}${u.active ? "" : " (disabled)"}${u.mfa ? " (2-step)" : ""}`);
+    const act = (label, patch, ask) => {
+      const b = el("button", label); b.type = "button";
+      b.onclick = guard(async () => {
+        if (ask && !confirm(ask)) return;
+        await api("/api/users/" + encodeURIComponent(u.name), {method: "PATCH", body: JSON.stringify(patch)});
+        await loadUsers();
+      });
+      li.append(b);
+    };
+    act(u.active ? "Disable" : "Enable", {active: !u.active}, u.active ? "Disable " + u.name + " and sign them out?" : "");
+    if (u.mfa) act("Reset 2-step", {mfa_reset: true}, "Turn off two-step sign-in for " + u.name + "?");
+    return li;
+  }));
+}
+$("adduser").onclick = guard(async () => {
+  const groups = $("ngroups").value.split(",").map(g => g.trim()).filter(Boolean);
+  await api("/api/users", {method: "POST", body: JSON.stringify({name: $("nname").value.trim(), password: $("npass").value, role: $("nrole").value, groups})});
+  $("nname").value = ""; $("npass").value = ""; $("ngroups").value = "";
+  say("User added. Give them the temporary password and ask them to change it.");
+  await loadUsers();
 });
 
 if (token) guard(start)();

@@ -239,3 +239,31 @@ def _tiny_pdf(text):
 
 def test_pdf_text_is_extracted():
     assert "Audit happens in June" in extract_text("a.pdf", _tiny_pdf("Audit happens in June"))
+
+
+def test_totp_matches_rfc_6238_vector():
+    from forgemind.auth import totp
+    assert totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59 // 30) == "287082"
+
+
+def test_mfa_codes_cannot_be_replayed(core, people):
+    from forgemind.auth import totp
+    users, step = core.users, int(time.time() // 30)
+    secret = users.mfa_begin("acme", "hana")
+    assert not users.mfa_enable("acme", "hana", "000000" if totp(secret, step) != "000000" else "111111")
+    assert users.mfa_enable("acme", "hana", totp(secret, step))
+    assert not users.mfa_check("acme", "hana", totp(secret, step))       # already used
+    assert not users.mfa_check("acme", "hana", totp(secret, step - 5))   # too old
+    assert users.mfa_check("acme", "hana", totp(secret, step + 1))
+    with pytest.raises(ValueError):
+        users.mfa_begin("acme", "hana")                                   # cannot overwrite a live secret
+    users.update("acme", "hana", mfa_reset=True)
+    assert not users.mfa_required("acme", "hana")
+
+
+def test_eval_runs_on_own_documents(tmp_path):
+    (tmp_path / "d.txt").write_text("The vault code rotates every 90 days.")
+    cases = tmp_path / "c.json"
+    cases.write_text('[{"question": "How often does the vault code rotate?", "sources": ["d.txt"], '
+                     '"contains": ["90 days"]}, {"question": "Who is the moon mayor?", "abstain": true}]')
+    assert run(docs=tmp_path, cases_file=cases)["passed"] == 2

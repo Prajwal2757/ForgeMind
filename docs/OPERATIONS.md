@@ -16,7 +16,7 @@ FORGEMIND_PASSWORD='...' python3 scripts/smoke.py https://your.domain acme admin
 
 ## Users
 `user-add`, and `user-update --role/--groups/--password/--disable/--enable`. Admins can also
-use `/api/users`. Any change signs that user out.
+use `/api/users`. Any change signs that user out. `--reset-mfa` turns off a user's two-step sign-in (lost phone).
 
 ## Backup and restore
 ```bash
