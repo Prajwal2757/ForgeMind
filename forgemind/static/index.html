@@ -16,6 +16,7 @@
   <input id="tenant" type="text" placeholder="Organisation (tenant)" autocomplete="organization" required>
   <input id="user" type="text" placeholder="User" autocomplete="username" required>
   <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+  <input id="code" type="text" inputmode="numeric" maxlength="7" placeholder="6-digit code from your authenticator app" autocomplete="one-time-code" hidden>
   <button type="submit">Sign in</button>
 </form>
 
@@ -33,6 +34,36 @@
     <button id="upload" type="button">Upload</button>
   </div>
   <ul id="docs"></ul>
+
+  <details id="admin" hidden>
+    <summary>Manage users (admin)</summary>
+    <ul id="users"></ul>
+    <h3>Add a user</h3>
+    <input id="nname" type="text" placeholder="User name" autocomplete="off">
+    <input id="npass" type="password" placeholder="Temporary password (12+ characters)" autocomplete="new-password">
+    <select id="nrole" aria-label="Role"><option>viewer</option><option>editor</option><option>admin</option></select>
+    <input id="ngroups" type="text" placeholder="Groups (comma separated)">
+    <button id="adduser" type="button">Add user</button>
+  </details>
+
+  <details>
+    <summary>Two-step sign-in</summary>
+    <p id="mfastate"></p>
+    <div id="mfaoff" hidden>
+      <button id="mfastart" type="button">Set up</button>
+      <div id="mfasetup" hidden>
+        <p>In an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy), add an account by entering this key:</p>
+        <p><code id="mfakey"></code></p>
+        <input id="mfacode" type="text" inputmode="numeric" maxlength="7" placeholder="Code from the app" autocomplete="off">
+        <button id="mfaconfirm" type="button">Turn on</button>
+      </div>
+    </div>
+    <div id="mfaon" hidden>
+      <input id="mfapass" type="password" placeholder="Password" autocomplete="current-password">
+      <input id="mfaoffcode" type="text" inputmode="numeric" maxlength="7" placeholder="Current code" autocomplete="off">
+      <button id="mfadisable" type="button">Turn off</button>
+    </div>
+  </details>
 
   <details>
     <summary>Change password</summary>

@@ -5,15 +5,16 @@ from pathlib import Path
 
 from .auth import Principal
 from .config import Settings
-from .ingest import chunk_text, extract_text
+from .ingest import SUPPORTED, chunk_text, extract_text
 from .service import ForgeMind
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run(root=ROOT):
-    paths = sorted((root / "examples" / "docs").glob("*.md"))
-    cases = json.loads((root / "evals" / "cases.json").read_text())
+def run(root=ROOT, docs=None, cases_file=None):
+    docs = Path(docs) if docs else root / "examples" / "docs"
+    paths = sorted(p for p in docs.rglob("*") if p.suffix.lower() in SUPPORTED)
+    cases = json.loads(Path(cases_file or root / "evals" / "cases.json").read_text())
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
         core = ForgeMind(Settings(db_path=str(Path(tmp) / "eval.db")))

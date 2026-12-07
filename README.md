@@ -8,7 +8,7 @@ person asking is allowed to see. Built to run on a single server.
 - Hybrid retrieval (BM25 + vectors, reciprocal rank fusion)
 - Agent loop: plan, retrieve, grade, reformulate, answer, check citations, or abstain
 - Organisations (tenants), viewer / editor / admin roles, per-document groups
-- User accounts with hashed passwords, immediate session revocation, login throttling
+- User accounts with hashed passwords, optional two-step sign-in, an admin screen for users, immediate session revocation, login throttling
 - Audit log, rate limits, quotas, JSON logs, Prometheus metrics, readiness checks
 - HTTPS deployment with Docker Compose and Caddy, backups, schema migrations
 
@@ -52,6 +52,7 @@ All `/api` routes except login need `Authorization: Bearer <token>`.
 |---|---|---|
 | POST `/api/login` | anyone | `{"tenant","user","password"}` |
 | POST `/api/logout`, `/api/password`; GET `/api/me` | signed in | logout ends all your sessions |
+| POST `/api/mfa/setup`, `/api/mfa/enable`, `/api/mfa/disable` | signed in | authenticator-app codes |
 | POST `/api/documents?filename=x.pdf&groups=hr` | editor, admin | raw body; returns a job id |
 | GET `/api/jobs/{id}` | uploader, admin | `queued`, `running`, `done`, `failed` |
 | GET `/api/documents?limit=&offset=` | signed in | only what you can see |
@@ -62,6 +63,9 @@ All `/api` routes except login need `Authorization: Bearer <token>`.
 | GET `/health`, `/ready` | anyone | |
 | GET `/metrics` | metrics token | off unless configured |
 
+## Measuring quality on your documents
+See [docs/EVALUATION.md](docs/EVALUATION.md): `python -m forgemind eval --docs ./my-docs --cases ./cases.json`.
+
 ## Tests
 ```bash
 pip install -r requirements-dev.txt
@@ -71,8 +75,7 @@ python -m forgemind eval
 
 ## Known limits
 - One server, SQLite. No high availability or horizontal scaling.
-- No single sign-on (OIDC/SAML) and no multi-factor authentication.
-- Users are managed by command line or API; there is no admin screen.
+- No single sign-on (OIDC/SAML). Two-step sign-in is an authenticator-app code, optional per user.
 - No OCR for scanned documents; no connectors to Drive, SharePoint and similar.
 - A tenant's search index is rebuilt in memory after each upload or delete.
 - The citation check confirms citations point to retrieved text, not that each claim is true.

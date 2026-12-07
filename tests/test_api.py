@@ -206,3 +206,29 @@ def test_distributed_guessing_is_capped_per_account(server):
     for _ in range(30):  # login_attempts * 10, as if from other addresses
         store.hit("login-account:acme:ed", 30, 900)
     assert server.login("ed")[0] == 429
+
+
+def test_two_step_login_flow(server):
+    from forgemind.auth import totp
+    c, step = server, int(time.time() // 30)
+    token = c.token("ed")
+    secret = c.call("POST", "/api/mfa/setup", token)[1]["secret"]
+    assert c.call("POST", "/api/mfa/setup", token)[0] == 200  # may restart until enabled
+    secret = c.call("POST", "/api/mfa/setup", token)[1]["secret"]
+    assert c.call("POST", "/api/mfa/enable", token, {"code": "abcdef"})[0] == 400
+    assert c.call("POST", "/api/mfa/enable", token, {"code": totp(secret, step)})[0] == 200
+    assert c.call("GET", "/api/me", token)[1]["mfa"] is True
+    assert c.call("POST", "/api/mfa/setup", token)[0] == 409
+    status, body = c.login("ed")
+    assert status == 401 and body["mfa_required"] is True and "token" not in body
+    assert c.login("ed", "wrong password!")[1].get("mfa_required") is None  # no hint without the password
+    status, _ = c.call("POST", "/api/login", body={"tenant": "acme", "user": "ed", "password": PASSWORD,
+                                                    "code": totp(secret, step)})
+    assert status == 401  # that code was used when enabling
+    status, body = c.call("POST", "/api/login", body={"tenant": "acme", "user": "ed", "password": PASSWORD,
+                                                       "code": totp(secret, step + 1)})
+    assert status == 200 and c.call("GET", "/api/me", body["token"])[0] == 200
+    root = c.token("root")
+    assert any(u["name"] == "ed" and u["mfa"] for u in c.call("GET", "/api/users", root)[1]["users"])
+    assert c.call("PATCH", "/api/users/ed", root, {"mfa_reset": True})[0] == 200
+    assert c.login("ed")[0] == 200

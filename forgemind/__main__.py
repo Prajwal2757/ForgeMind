@@ -43,6 +43,7 @@ def build_parser():
         p.add_argument("--groups", default="" if name == "user-add" else None)
         if name == "user-update":
             p.add_argument("--password", action="store_true", help="set a new password")
+            p.add_argument("--reset-mfa", action="store_true", help="turn off two-step sign-in")
             state = p.add_mutually_exclusive_group()
             state.add_argument("--disable", dest="active", action="store_false", default=None)
             state.add_argument("--enable", dest="active", action="store_true")
@@ -62,7 +63,9 @@ def build_parser():
     purge = sub.add_parser("purge", help="delete old audit events and finished jobs")
     purge.add_argument("--days", type=int, required=True)
     sub.add_parser("reindex", help="re-embed after changing the embedding provider")
-    sub.add_parser("eval", help="run the bundled evaluation set")
+    ev = sub.add_parser("eval", help="run an evaluation set (default: the bundled one)")
+    ev.add_argument("--docs", help="folder of your own documents")
+    ev.add_argument("--cases", help="JSON file of questions; see docs/EVALUATION.md")
     return parser
 
 
@@ -86,7 +89,7 @@ def run(args):
         return 0
     if args.cmd == "eval":
         from .evaluate import run as evaluate
-        report = evaluate()
+        report = evaluate(docs=args.docs, cases_file=args.cases)
         print(json.dumps(report, indent=2))
         return 0 if report["passed"] == report["total"] else 1
 
@@ -107,7 +110,8 @@ def run(args):
     elif args.cmd == "user-update":
         core.users.update(args.tenant, args.user, role=args.role,
                           groups=None if args.groups is None else _split(args.groups),
-                          password=_password() if args.password else None, active=args.active)
+                          password=_password() if args.password else None, active=args.active,
+                          mfa_reset=args.reset_mfa)
         core.store.log(args.tenant, "cli", "user_updated", {"name": args.user})
         print("updated; existing sessions are signed out")
     elif args.cmd == "token":

@@ -32,6 +32,11 @@ MIGRATIONS = [
     CREATE TABLE rate(key TEXT PRIMARY KEY, window_start REAL NOT NULL, count INTEGER NOT NULL);
     CREATE INDEX audit_tenant ON audit(tenant, id)
     """,
+    """
+    ALTER TABLE users ADD COLUMN totp_secret TEXT;
+    ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0
+    """,
 ]
 
 

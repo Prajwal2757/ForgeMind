@@ -183,6 +183,16 @@ def create_app(settings=None):
                 await run_in_threadpool(core.store.log, tenant, user, "login_failed", {"ip": ip})
             raise HTTPException(401, "wrong tenant, user or password")
         await run_in_threadpool(core.store.reset, specific)
+        if await run_in_threadpool(core.users.mfa_required, tenant, user):
+            code = data.get("code")
+            if code in (None, ""):  # only reached with the right password
+                return JSONResponse({"error": "enter the code from your authenticator app",
+                                     "mfa_required": True}, status_code=401)
+            if not isinstance(code, str) or not await run_in_threadpool(
+                    core.users.mfa_check, tenant, user, code):
+                await run_in_threadpool(core.store.log, tenant, user, "login_failed",
+                                        {"ip": ip, "reason": "code"})
+                raise HTTPException(401, "wrong or already used code; wait for the next one")
         try:  # a reset or disable since the check leaves this token already revoked
             token = await run_in_threadpool(core.users.issue_token, secret, tenant, user,
                                             settings.token_ttl, version)
@@ -195,7 +205,8 @@ def create_app(settings=None):
     async def me(request):
         p = await principal(request)
         return JSONResponse({"tenant": p.tenant, "user": p.user, "role": p.role,
-                             "groups": list(p.groups)})
+                             "groups": list(p.groups),
+                             "mfa": await run_in_threadpool(core.users.mfa_required, p.tenant, p.user)})
 
     async def logout(request):
         p = await principal(request)
@@ -223,6 +234,48 @@ def create_app(settings=None):
             raise HTTPException(400, str(exc))
         await audit_event(p, "password_changed", {})
         return JSONResponse({"changed": True})
+
+    async def mfa_setup(request):
+        p = await principal(request)
+        try:
+            secret = await run_in_threadpool(core.users.mfa_begin, p.tenant, p.user)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        uri = f"otpauth://totp/ForgeMind:{p.user}@{p.tenant}?secret={secret}&issuer=ForgeMind"
+        return JSONResponse({"secret": secret, "uri": uri})
+
+    async def mfa_enable(request):
+        p = await principal(request)
+        code = (await read_json(request)).get("code")
+        key = f"mfa:{p.tenant}:{p.user}"
+        if not await run_in_threadpool(core.store.hit, key, settings.login_attempts, 900):
+            raise HTTPException(429, "too many attempts; try again later")
+        try:
+            ok = isinstance(code, str) and await run_in_threadpool(
+                core.users.mfa_enable, p.tenant, p.user, code)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        if not ok:
+            raise HTTPException(400, "wrong code; check the phone clock and try the next one")
+        await audit_event(p, "mfa_enabled", {})
+        return JSONResponse({"enabled": True})
+
+    async def mfa_disable(request):
+        p = await principal(request)
+        data = await read_json(request)
+        password, code = data.get("password"), data.get("code")
+        key = f"mfa:{p.tenant}:{p.user}"
+        if not await run_in_threadpool(core.store.hit, key, settings.login_attempts, 900):
+            raise HTTPException(429, "too many attempts; try again later")
+        if not (isinstance(password, str) and 0 < len(password) <= MAX_PASSWORD
+                and isinstance(code, str)
+                and await run_in_threadpool(core.users.verify_password, p.tenant, p.user, password)
+                is not None
+                and await run_in_threadpool(core.users.mfa_check, p.tenant, p.user, code)):
+            raise HTTPException(403, "password or code is wrong")
+        await run_in_threadpool(core.users.mfa_disable, p.tenant, p.user)
+        await audit_event(p, "mfa_disabled", {})
+        return JSONResponse({"enabled": False})
 
     # --- documents ---
     async def upload(request):
@@ -305,8 +358,8 @@ def create_app(settings=None):
         p = await admin(request)
         name = request.path_params["name"]
         data = await read_json(request)
-        if not data or set(data) - {"role", "groups", "password", "active"}:
-            raise HTTPException(400, "allowed fields: role, groups, password, active")
+        if not data or set(data) - {"role", "groups", "password", "active", "mfa_reset"}:
+            raise HTTPException(400, "allowed fields: role, groups, password, active, mfa_reset")
         try:
             await run_in_threadpool(lambda: core.users.update(p.tenant, name, **data))
         except KeyError:
@@ -360,6 +413,9 @@ def create_app(settings=None):
             Route("/api/logout", logout, methods=["POST"]),
             Route("/api/me", me),
             Route("/api/password", change_password, methods=["POST"]),
+            Route("/api/mfa/setup", mfa_setup, methods=["POST"]),
+            Route("/api/mfa/enable", mfa_enable, methods=["POST"]),
+            Route("/api/mfa/disable", mfa_disable, methods=["POST"]),
             Route("/api/documents", documents, methods=["GET"]),
             Route("/api/documents", upload, methods=["POST"]),
             Route("/api/documents/{doc_id}", delete_document, methods=["DELETE"]),

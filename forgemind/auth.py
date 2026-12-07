@@ -3,11 +3,13 @@
 A token only identifies a user. Role, groups and active state are read from the database on
 every request, so changes and revocations apply immediately.
 """
+import base64
 import hashlib
 import hmac
 import json
 import re
 import secrets
+import struct
 import time
 from dataclasses import dataclass
 
@@ -44,6 +46,13 @@ def check_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(actual.hex(), key)
 
 
+def totp(secret_b32: str, step: int) -> str:
+    """RFC 6238 code (SHA-1, 6 digits, 30 s steps) for a given time step."""
+    digest = hmac.new(base64.b32decode(secret_b32), struct.pack(">Q", step), "sha1").digest()
+    offset = digest[-1] & 15
+    return f"{(struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7fffffff) % 10 ** 6:06d}"
+
+
 _DUMMY_HASH = hash_password(secrets.token_hex(16))
 
 
@@ -73,15 +82,18 @@ class Users:
         with self.db.tx(write=True) as c:
             if c.execute("SELECT 1 FROM users WHERE tenant=? AND name=?", (tenant, name)).fetchone():
                 raise ValueError("user already exists")
-            c.execute("INSERT INTO users VALUES(?,?,?,?,?,1,0,?)",
+            c.execute("INSERT INTO users(tenant,name,password,role,groups,active,token_version,"
+                      "created) VALUES(?,?,?,?,?,1,0,?)",
                       (tenant, name, hashed, role, json.dumps(sorted(set(groups))), time.time()))
 
     def update(self, tenant, name, role=None, groups=None, password=None, active=None,
-               expect_version=None):
+               expect_version=None, mfa_reset=False):
         """Any change signs the user out. Refuses to remove the last active admin."""
         _validate(role, groups, password)
         if active is not None and not isinstance(active, bool):
             raise ValueError("active must be true or false")
+        if not isinstance(mfa_reset, bool):
+            raise ValueError("mfa_reset must be true or false")
         hashed = hash_password(password) if password is not None else None
         with self.db.tx(write=True) as c:
             row = c.execute("SELECT * FROM users WHERE tenant=? AND name=?", (tenant, name)).fetchone()
@@ -101,13 +113,16 @@ class Users:
                       (new_role,
                        row["groups"] if groups is None else json.dumps(sorted(set(groups))),
                        hashed or row["password"], new_active, tenant, name))
+            if mfa_reset:
+                c.execute("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=0 "
+                          "WHERE tenant=? AND name=?", (tenant, name))
 
     def list(self, tenant):
         with self.db.tx() as c:
-            rows = c.execute("SELECT name,role,groups,active FROM users WHERE tenant=? ORDER BY name",
+            rows = c.execute("SELECT name,role,groups,active,totp_enabled FROM users WHERE tenant=? ORDER BY name",
                              (tenant,)).fetchall()
         return [{"name": r["name"], "role": r["role"], "groups": json.loads(r["groups"]),
-                 "active": bool(r["active"])} for r in rows]
+                 "active": bool(r["active"]), "mfa": bool(r["totp_enabled"])} for r in rows]
 
     def _row(self, tenant, name):
         with self.db.tx() as c:
@@ -151,6 +166,54 @@ class Users:
             raise jwt.InvalidTokenError("revoked")
         return Principal(claims["tenant"], claims["sub"], row["role"],
                          tuple(json.loads(row["groups"])))
+
+    # --- multi-factor (authenticator app) ---
+    def mfa_required(self, tenant, name) -> bool:
+        row = self._row(tenant, name)
+        return bool(row and row["totp_enabled"])
+
+    def mfa_begin(self, tenant, name) -> str:
+        secret = base64.b32encode(secrets.token_bytes(20)).decode()
+        with self.db.tx(write=True) as c:
+            done = c.execute("UPDATE users SET totp_secret=? WHERE tenant=? AND name=? AND "
+                             "totp_enabled=0", (secret, tenant, name)).rowcount
+        if not done:
+            raise ValueError("two-step sign-in is already on")
+        return secret
+
+    @staticmethod
+    def _match(c, row, code) -> bool:
+        """True if the code is valid and newer than any code already used (no replay)."""
+        code = "".join(str(code).split())
+        if not (row["totp_secret"] and len(code) == 6 and code.isascii() and code.isdigit()):
+            return False
+        now = int(time.time() // 30)
+        for step in (now - 1, now, now + 1):
+            if step > row["totp_last"] and hmac.compare_digest(totp(row["totp_secret"], step), code):
+                c.execute("UPDATE users SET totp_last=? WHERE tenant=? AND name=?",
+                          (step, row["tenant"], row["name"]))
+                return True
+        return False
+
+    def mfa_enable(self, tenant, name, code) -> bool:
+        with self.db.tx(write=True) as c:
+            row = c.execute("SELECT * FROM users WHERE tenant=? AND name=?", (tenant, name)).fetchone()
+            if row is None or row["totp_enabled"] or not row["totp_secret"]:
+                raise ValueError("start the setup first")
+            if not self._match(c, row, code):
+                return False
+            c.execute("UPDATE users SET totp_enabled=1 WHERE tenant=? AND name=?", (tenant, name))
+        return True
+
+    def mfa_check(self, tenant, name, code) -> bool:
+        with self.db.tx(write=True) as c:
+            row = c.execute("SELECT * FROM users WHERE tenant=? AND name=?", (tenant, name)).fetchone()
+            return bool(row and row["totp_enabled"] and self._match(c, row, code))
+
+    def mfa_disable(self, tenant, name):
+        with self.db.tx(write=True) as c:
+            c.execute("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=0 "
+                      "WHERE tenant=? AND name=?", (tenant, name))
 
     def revoke(self, tenant, name):
         with self.db.tx(write=True) as c:
