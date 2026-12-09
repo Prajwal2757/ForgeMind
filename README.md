@@ -28,7 +28,8 @@ Try: "How many days of annual leave do employees get?" and then upload a documen
 
 To use a real model, copy `.env.example` to `.env`, fill in the provider and key, and start again.
 
-Deploying for real: see [docs/OPERATIONS.md](docs/OPERATIONS.md).
+**Put it on the internet for other people: [docs/DEPLOY.md](docs/DEPLOY.md).**
+Operating it: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 Security design: see [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Answer quality

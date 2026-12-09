@@ -84,6 +84,11 @@ def create_app(settings=None):
     configure_logging()
     core = ForgeMind(settings)
     metrics = Metrics()
+    if settings.bootstrap_password and not core.users.tenant_exists(settings.bootstrap_tenant):
+        # First start on a host without shell access: create the first admin from the environment.
+        core.users.create(settings.bootstrap_tenant, "admin", settings.bootstrap_password, "admin")
+        log.warning("created first admin 'admin' in '%s'; remove FORGEMIND_BOOTSTRAP_PASSWORD now",
+                    settings.bootstrap_tenant)
     stop = threading.Event()
 
     def client_ip(request):
