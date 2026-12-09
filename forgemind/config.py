@@ -28,6 +28,8 @@ class Settings:
     openai_base_url: str = _env("OPENAI_BASE_URL", "https://api.openai.com/v1")
     embed_provider: str = _env("FORGEMIND_EMBEDDINGS", "hashing")  # hashing | openai
     embed_model: str = _env("FORGEMIND_EMBED_MODEL", "text-embedding-3-small")
+    bootstrap_tenant: str = _env("FORGEMIND_BOOTSTRAP_TENANT", "acme")
+    bootstrap_password: str = _env("FORGEMIND_BOOTSTRAP_PASSWORD")
     allowed_hosts: str = _env("FORGEMIND_ALLOWED_HOSTS", "*")
     metrics_token: str = _env("FORGEMIND_METRICS_TOKEN")
     embedded_worker: bool = field(

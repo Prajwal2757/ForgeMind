@@ -232,3 +232,14 @@ def test_two_step_login_flow(server):
     assert any(u["name"] == "ed" and u["mfa"] for u in c.call("GET", "/api/users", root)[1]["users"])
     assert c.call("PATCH", "/api/users/ed", root, {"mfa_reset": True})[0] == 200
     assert c.login("ed")[0] == 200
+
+
+def test_first_admin_from_environment(tmp_path):
+    settings = Settings(db_path=str(tmp_path / "b.db"), secret=SECRET, bootstrap_tenant="corp",
+                        bootstrap_password="first admin password", llm_provider="extractive",
+                        embed_provider="hashing")
+    core = create_app(settings).state.core
+    assert core.users.verify_password("corp", "admin", "first admin password") is not None
+    core.users.update("corp", "admin", password="a changed password!!")
+    create_app(settings)  # restart: must not overwrite the changed password
+    assert core.users.verify_password("corp", "admin", "a changed password!!") is not None
